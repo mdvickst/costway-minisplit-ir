@@ -44,3 +44,43 @@ def render_nec_timings(data_bytes: list[int]) -> list[int]:
     timings.append(BIT_MARK_US)
     timings.append(STOP_SPACE_US)
     return timings
+
+
+FRAME_LEN = 13
+
+# Constant bytes for Cool mode / fan Auto / power on (decoder LSB-first representation).
+_CONST_BYTES = {0: 0xC3, 2: 0xE0, 4: 0xA0, 6: 0x22, 9: 0x20}
+_CHECKSUM_INDEX = 12
+
+
+def _celsius_setpoint_byte(temp_f: int) -> int:
+    """byte[1]: Celsius equivalent of the Fahrenheit setpoint."""
+    celsius = round((temp_f - 32) * 5 / 9)
+    return (celsius - 8) << 3
+
+
+def _fahrenheit_setpoint_byte(temp_f: int) -> int:
+    """byte[10]: Fahrenheit setpoint."""
+    return (temp_f + 8) << 1
+
+
+class ComputedEncoder:
+    """Computes Costway IR frames algorithmically from state.
+
+    Reproduces captured Cool / fan-auto frames byte-for-byte. Power-off frames
+    are not yet characterized; build_frame raises for power=False until captured.
+    """
+
+    def build_frame(self, state: CostwayState) -> list[int]:
+        if not state.power:
+            raise NotImplementedError("power-off frame not yet captured")
+        frame = [0] * FRAME_LEN
+        for index, value in _CONST_BYTES.items():
+            frame[index] = value
+        frame[1] = _celsius_setpoint_byte(state.target_temp_f)
+        frame[10] = _fahrenheit_setpoint_byte(state.target_temp_f)
+        frame[_CHECKSUM_INDEX] = sum(frame[:_CHECKSUM_INDEX]) & 0xFF
+        return frame
+
+    def encode(self, state: CostwayState) -> list[int]:
+        return render_nec_timings(self.build_frame(state))
