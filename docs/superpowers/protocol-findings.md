@@ -105,8 +105,47 @@ Cool/fan-auto vs Heat/auto differ in bytes `[1, 4, 6, 9, 11]` (checksum follows)
 | 9 (on) | `0x20` | `0x30` | heat sets bit `0x10` |
 | 11 (setpoint) | `0x00` | `0x01` | mode marker |
 
-`byte[10]` (°F setpoint) and the checksum are mode-independent. Fan-speed bytes
-remain uncharacterized (only fan-Auto captured).
+`byte[10]` (°F setpoint) and the checksum are mode-independent.
+
+## Fan speed (Cool IMPLEMENTED; Heat pending)
+
+`byte[4]` combines mode + fan. Cool captures at 72 °F:
+
+| Fan | byte[4] | byte[11] |
+|---|---|---|
+| Auto | `0xA0` | `0x00` (setpoint) |
+| Low | `0x60` | `0x04` (fan button) |
+| Medium | `0x40` | `0x04` |
+| High | `0x20` | `0x04` |
+
+`byte[11]` is the **command/button marker**: `0x00` cool-setpoint, `0x01`
+heat-setpoint, `0x02` swing-vertical, `0x03` swing-horizontal, `0x04` fan,
+`0x05` power. `ComputedEncoder.build_frame(state, command=...)` sets it.
+
+Heat + non-auto fan is **not yet captured** (`byte[4]` for those combos unknown);
+the encoder falls back to Heat/Auto until captured.
+
+## Swing (analysis — NOT yet implemented; needs disambiguation)
+
+At Cool / fan Auto / 72 °F (baseline `byte[1]=0x70`, `byte[2]=0xE0`):
+- **Vertical** → `byte[1]` low-3 bits flip `0x0`↔`0x7`; button marker `byte[11]=0x02`.
+- **Horizontal** → `byte[2]` `0xE0`→`0x00`; button marker `byte[11]=0x03`.
+
+**Open question:** the `byte[1]` low-3 bits that vertical swing flips are the
+**same bits currently used as the Heat mode flag** (`0x07`). Either those bits are
+vertical-swing-only (and the Heat captures happened to have vertical swing ON,
+meaning the Heat encoder's `byte[1] |= 0x07` is wrong), or they encode mode. Mode
+is independently distinguished by `byte[4]/[6]/[9]`. **Resolve with a Heat capture
+taken with vertical swing OFF** before implementing swing / trusting Heat.
+
+## Receiver / listening (HA 2026.6 — planned)
+
+`homeassistant.components.infrared.async_subscribe_receiver(hass, entity_id,
+callback)` delivers an `InfraredReceivedSignal` (unsubscribe callable returned);
+device integrations can instead extend `InfraredReceiverConsumerEntity` and
+implement `_handle_signal(signal)`. Plan: subscribe to the XIAO receiver, decode
+incoming frames (runtime port of `tools/decode.py`), and update HA state so the
+physical remote keeps HA in sync. (Needs `InfraredReceivedSignal` structure.)
 
 ## infrared platform API (HA 2026.4, from home-assistant/core `dev`)
 
