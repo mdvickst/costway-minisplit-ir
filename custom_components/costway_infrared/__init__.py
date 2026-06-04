@@ -1,0 +1,1 @@
+"""The Costway Infrared integration."""
