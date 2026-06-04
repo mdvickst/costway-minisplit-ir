@@ -102,7 +102,40 @@ Cool/fan-auto vs Heat/auto differ in bytes `[1, 4, 6, 9, 11]` (checksum follows)
 `byte[10]` (°F setpoint) and the checksum are mode-independent. Fan-speed bytes
 remain uncharacterized (only fan-Auto captured).
 
-## infrared platform API
+## infrared platform API (HA 2026.4, from home-assistant/core `dev`)
 
-_To be filled from Task 6 introspection in the user's HA environment
-(`async_send_command`, `async_get_emitters`, raw-timings command constructor)._
+From `homeassistant.components.infrared`:
+```python
+@callback
+def async_get_emitters(hass: HomeAssistant) -> list[str]: ...   # emitter entity_ids
+
+async def async_send_command(
+    hass: HomeAssistant,
+    entity_id_or_uuid: str,
+    command: InfraredCommand,          # = infrared_protocols.commands.Command
+    context: Context | None = None,
+) -> None: ...
+```
+
+The command type is `infrared_protocols.commands.Command` (abstract):
+```python
+class Command(abc.ABC):
+    def __init__(self, *, modulation: int, repeat_count: int = 0) -> None: ...
+    @abc.abstractmethod
+    def get_raw_timings(self) -> list[int]:
+        """Positive = pulse (high) µs; negative = space (low) µs."""
+```
+- `modulation` is the carrier in **Hz** (NEC uses `38000`).
+- The library's `NECCommand` is fixed at 32-bit NEC — unusable for our 104-bit
+  frame. We define our own `Command` subclass.
+
+**Bridge plan (`transmit.py`):** our `encoder.encode(state)` returns *positive*
+mark/space pairs `[mark, space, mark, space, …]`. A `CostwayCommand(Command)`
+wraps them, returning `get_raw_timings()` as signed µs (negate odd indices =
+spaces), with `modulation=CARRIER_HZ`. `async_send_timings(hass, emitter_id,
+timings)` constructs it and calls `infrared.async_send_command`.
+`async_get_emitter_ids(hass)` returns `infrared.async_get_emitters(hass)` directly.
+
+**Note:** the HA entity layer (`transmit`, `config_flow`, `climate`, `__init__`)
+cannot be unit-tested on this Python 3.11 box (HA needs 3.13+); its tests run in
+the user's HA environment and on-unit (plan Task 15).
