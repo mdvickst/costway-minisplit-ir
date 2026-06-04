@@ -112,33 +112,26 @@ def test_computed_encoder_power_on_is_setpoint_frame():
     assert frame[11] == 0x00
 
 
-# (temp_f, full 13-byte frame) decoded from tests/fixtures/labeled/heat_auto_<temp>f.txt
-HEAT_GOLDEN = [
-    (65, [0xC3,0x57,0xE0,0x00,0x60,0x00,0x82,0x00,0x00,0x30,0x92,0x01,0x9F]),
-    (66, [0xC3,0x5F,0xE0,0x00,0x60,0x00,0x82,0x00,0x00,0x30,0x94,0x01,0xA9]),
-]
-
-
-@pytest.mark.parametrize("temp_f,expected", HEAT_GOLDEN)
-def test_computed_encoder_heat_matches_capture(temp_f, expected):
-    enc = ComputedEncoder()
-    state = CostwayState(power=True, target_temp_f=temp_f, mode="heat")
-    assert enc.build_frame(state) == expected
-
-
 def test_state_mode_defaults_to_cool():
-    assert CostwayState(power=True, target_temp_f=72).mode == "cool"
+    state = CostwayState(power=True, target_temp_f=72)
+    assert state.mode == "cool"
+    assert state.fan == "auto"
+    assert state.swing_vertical is False
+    assert state.swing_horizontal is False
 
 
 def test_power_off_is_mode_independent():
-    # Turning off while in heat still sends the verified Cool power-off frame.
+    # Power-off is the verified Cool/Auto/no-swing frame regardless of prior state.
     enc = ComputedEncoder()
     off_cool = enc.build_frame(CostwayState(power=False, target_temp_f=75, mode="cool"))
-    off_heat = enc.build_frame(CostwayState(power=False, target_temp_f=75, mode="heat"))
+    off_heat = enc.build_frame(
+        CostwayState(power=False, target_temp_f=75, mode="heat", swing_vertical=True)
+    )
     assert off_cool == off_heat
+    assert off_cool == [0xC3,0x80,0xE0,0x00,0xA0,0x00,0x22,0x00,0x00,0x00,0xA6,0x05,0x90]
 
 
-# (fan, full 13-byte frame) decoded from tests/fixtures/labeled/cool_<fan>_72f.txt
+# (fan, command, full 13-byte frame) from tests/fixtures/labeled/cool_<fan>_72f.txt
 FAN_GOLDEN = [
     ("low", [0xC3,0x70,0xE0,0x00,0x60,0x00,0x22,0x00,0x00,0x20,0xA0,0x04,0x59]),
     ("medium", [0xC3,0x70,0xE0,0x00,0x40,0x00,0x22,0x00,0x00,0x20,0xA0,0x04,0x39]),
@@ -153,6 +146,32 @@ def test_computed_encoder_cool_fan_matches_capture(fan, expected):
     assert enc.build_frame(state, command="fan") == expected
 
 
+# byte[4] is fan-only (mode-independent): Heat fans match the Cool fan bytes.
+# From tests/fixtures/labeled/heat_<fan>_72f.txt (captured with both swings on).
+HEAT_GOLDEN = [
+    ("auto", "setpoint", [0xC3,0x77,0x00,0x00,0xA0,0x00,0x82,0x00,0x00,0x30,0xA0,0x00,0x2C]),
+    ("low", "fan", [0xC3,0x77,0x00,0x00,0x60,0x00,0x82,0x00,0x00,0x30,0xA0,0x04,0xF0]),
+    ("medium", "fan", [0xC3,0x77,0x00,0x00,0x40,0x00,0x82,0x00,0x00,0x30,0xA0,0x04,0xD0]),
+    ("high", "fan", [0xC3,0x77,0x00,0x00,0x20,0x00,0x82,0x00,0x00,0x30,0xA0,0x04,0xB0]),
+]
+
+
+@pytest.mark.parametrize("fan,command,expected", HEAT_GOLDEN)
+def test_computed_encoder_heat_matches_capture(fan, command, expected):
+    # Heat captures were taken with both swings on (the stateless toggles were
+    # left on), so the frame has byte[1] low-3 set and byte[2]=0x00.
+    enc = ComputedEncoder()
+    state = CostwayState(
+        power=True,
+        target_temp_f=72,
+        mode="heat",
+        fan=fan,
+        swing_vertical=True,
+        swing_horizontal=True,
+    )
+    assert enc.build_frame(state, command=command) == expected
+
+
 def test_fan_auto_setpoint_frame_unchanged():
     # fan defaults to auto; a plain setpoint keeps byte[4]=0xA0, byte[11]=0x00.
     enc = ComputedEncoder()
@@ -161,11 +180,43 @@ def test_fan_auto_setpoint_frame_unchanged():
     assert frame[11] == 0x00
 
 
-def test_heat_fan_falls_back_to_auto_until_captured():
-    # Heat + non-auto fan is not yet captured; byte[4] falls back to Heat/Auto.
+# (kwargs, command, full 13-byte frame) from the swing captures at Cool/Auto/72.
+SWING_GOLDEN = [
+    (
+        {"swing_vertical": True},
+        "swing_vertical",
+        [0xC3,0x77,0xE0,0x00,0xA0,0x00,0x22,0x00,0x00,0x20,0xA0,0x02,0x9E],
+    ),
+    (
+        {"swing_horizontal": True},
+        "swing_horizontal",
+        [0xC3,0x70,0x00,0x00,0xA0,0x00,0x22,0x00,0x00,0x20,0xA0,0x03,0xB8],
+    ),
+]
+
+
+@pytest.mark.parametrize("kwargs,command,expected", SWING_GOLDEN)
+def test_computed_encoder_swing_matches_capture(kwargs, command, expected):
     enc = ComputedEncoder()
-    auto = enc.build_frame(CostwayState(power=True, target_temp_f=65, mode="heat"))
-    high = enc.build_frame(
-        CostwayState(power=True, target_temp_f=65, mode="heat", fan="high")
+    state = CostwayState(power=True, target_temp_f=72, **kwargs)
+    assert enc.build_frame(state, command=command) == expected
+
+
+def test_vertical_swing_sets_byte1_flag():
+    enc = ComputedEncoder()
+    off = enc.build_frame(CostwayState(power=True, target_temp_f=72))
+    on = enc.build_frame(
+        CostwayState(power=True, target_temp_f=72, swing_vertical=True)
     )
-    assert auto[4] == high[4] == 0x60
+    assert off[1] & 0x07 == 0x00
+    assert on[1] & 0x07 == 0x07
+
+
+def test_horizontal_swing_sets_byte2():
+    enc = ComputedEncoder()
+    off = enc.build_frame(CostwayState(power=True, target_temp_f=72))
+    on = enc.build_frame(
+        CostwayState(power=True, target_temp_f=72, swing_horizontal=True)
+    )
+    assert off[2] == 0xE0
+    assert on[2] == 0x00

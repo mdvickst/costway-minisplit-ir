@@ -4,10 +4,14 @@ from __future__ import annotations
 
 from homeassistant.components.climate import (
     ATTR_FAN_MODE,
+    ATTR_SWING_HORIZONTAL_MODE,
+    ATTR_SWING_MODE,
     FAN_AUTO,
     FAN_HIGH,
     FAN_LOW,
     FAN_MEDIUM,
+    SWING_OFF,
+    SWING_ON,
     ClimateEntity,
     ClimateEntityFeature,
     HVACMode,
@@ -58,9 +62,13 @@ class CostwayClimate(RestoreEntity, ClimateEntity):
     _attr_target_temperature_step = TEMP_STEP_F
     _attr_hvac_modes = [HVACMode.OFF, HVACMode.COOL, HVACMode.HEAT]
     _attr_fan_modes = [FAN_AUTO, FAN_LOW, FAN_MEDIUM, FAN_HIGH]
+    _attr_swing_modes = [SWING_OFF, SWING_ON]
+    _attr_swing_horizontal_modes = [SWING_OFF, SWING_ON]
     _attr_supported_features = (
         ClimateEntityFeature.TARGET_TEMPERATURE
         | ClimateEntityFeature.FAN_MODE
+        | ClimateEntityFeature.SWING_MODE
+        | ClimateEntityFeature.SWING_HORIZONTAL_MODE
         | ClimateEntityFeature.TURN_ON
         | ClimateEntityFeature.TURN_OFF
     )
@@ -79,6 +87,8 @@ class CostwayClimate(RestoreEntity, ClimateEntity):
         self._attr_hvac_mode = HVACMode.OFF
         self._attr_target_temperature = 72
         self._attr_fan_mode = FAN_AUTO
+        self._attr_swing_mode = SWING_OFF
+        self._attr_swing_horizontal_mode = SWING_OFF
 
     async def async_added_to_hass(self) -> None:
         """Restore previous optimistic state."""
@@ -93,6 +103,12 @@ class CostwayClimate(RestoreEntity, ClimateEntity):
             fan = last.attributes.get(ATTR_FAN_MODE)
             if fan in self._attr_fan_modes:
                 self._attr_fan_mode = fan
+            swing = last.attributes.get(ATTR_SWING_MODE)
+            if swing in self._attr_swing_modes:
+                self._attr_swing_mode = swing
+            swing_h = last.attributes.get(ATTR_SWING_HORIZONTAL_MODE)
+            if swing_h in self._attr_swing_horizontal_modes:
+                self._attr_swing_horizontal_mode = swing_h
 
     def _current_state(self) -> CostwayState:
         return CostwayState(
@@ -100,6 +116,8 @@ class CostwayClimate(RestoreEntity, ClimateEntity):
             target_temp_f=int(self._attr_target_temperature),
             mode="heat" if self._attr_hvac_mode == HVACMode.HEAT else "cool",
             fan=self._attr_fan_mode,
+            swing_vertical=self._attr_swing_mode == SWING_ON,
+            swing_horizontal=self._attr_swing_horizontal_mode == SWING_ON,
         )
 
     async def _transmit(self, state: CostwayState, command: str = "setpoint") -> None:
@@ -119,7 +137,7 @@ class CostwayClimate(RestoreEntity, ClimateEntity):
 
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         self._attr_hvac_mode = hvac_mode
-        await self._transmit(self._current_state())
+        await self._transmit(self._current_state(), command="mode")
         self.async_write_ha_state()
 
     async def async_set_fan_mode(self, fan_mode: str) -> None:
@@ -127,6 +145,20 @@ class CostwayClimate(RestoreEntity, ClimateEntity):
         if self._attr_hvac_mode == HVACMode.OFF:
             self._attr_hvac_mode = HVACMode.COOL
         await self._transmit(self._current_state(), command="fan")
+        self.async_write_ha_state()
+
+    async def async_set_swing_mode(self, swing_mode: str) -> None:
+        self._attr_swing_mode = swing_mode
+        if self._attr_hvac_mode == HVACMode.OFF:
+            self._attr_hvac_mode = HVACMode.COOL
+        await self._transmit(self._current_state(), command="swing_vertical")
+        self.async_write_ha_state()
+
+    async def async_set_swing_horizontal_mode(self, swing_horizontal_mode: str) -> None:
+        self._attr_swing_horizontal_mode = swing_horizontal_mode
+        if self._attr_hvac_mode == HVACMode.OFF:
+            self._attr_hvac_mode = HVACMode.COOL
+        await self._transmit(self._current_state(), command="swing_horizontal")
         self.async_write_ha_state()
 
     async def async_turn_on(self) -> None:

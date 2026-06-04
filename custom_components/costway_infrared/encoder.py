@@ -17,12 +17,14 @@ STOP_SPACE_US = 10000
 
 @dataclass(frozen=True)
 class CostwayState:
-    """Optimistic state of the minisplit. Extend with fan/swing later."""
+    """Full desired state of the minisplit (each field maps to dedicated bytes)."""
 
     power: bool
     target_temp_f: int
     mode: str = "cool"  # "cool" or "heat"
     fan: str = "auto"  # "auto", "low", "medium", "high"
+    swing_vertical: bool = False
+    swing_horizontal: bool = False
 
 
 class CostwayEncoder(Protocol):
@@ -51,42 +53,35 @@ def render_nec_timings(data_bytes: list[int]) -> list[int]:
 FRAME_LEN = 13
 _CHECKSUM_INDEX = 12
 
-# Per-mode bytes (decoder LSB-first representation).
-# - b1_flag is OR'd into the Celsius setpoint byte (byte[1]).
-# - b6 is the mode constant byte; b9_on is byte[9] when powered on.
-# - b11_set is the byte[11] marker for a setpoint (temperature) command.
-_MODES = {
-    "cool": {"b1_flag": 0x00, "b6": 0x22, "b9_on": 0x20, "b11_set": 0x00},
-    "heat": {"b1_flag": 0x07, "b6": 0x82, "b9_on": 0x30, "b11_set": 0x01},
+# Each feature maps to dedicated, independent bytes (decoder LSB-first view):
+#   byte[1] = Celsius setpoint, OR'd with the vertical-swing flag (low 3 bits)
+#   byte[2] = horizontal swing (0xE0 off / 0x00 on)
+#   byte[4] = fan speed (mode-independent)
+#   byte[6], byte[9] = mode (and byte[9] also carries power on/off)
+#   byte[10] = Fahrenheit setpoint
+#   byte[11] = command/button marker
+_FAN_BYTE4 = {"auto": 0xA0, "low": 0x60, "medium": 0x40, "high": 0x20}
+_MODE = {
+    "cool": {"b6": 0x22, "b9_on": 0x20},
+    "heat": {"b6": 0x82, "b9_on": 0x30},
 }
+_VERTICAL_SWING_FLAG = 0x07  # OR'd into byte[1] when vertical swing is on
+_HSWING_OFF = 0xE0
+_HSWING_ON = 0x00
 
-# byte[4] encodes mode + fan speed (decoder LSB-first representation).
-# Cool is fully captured; Heat only has fan Auto so far — other Heat fans fall
-# back to Heat/Auto until captured.
-_BYTE4 = {
-    ("cool", "auto"): 0xA0,
-    ("cool", "low"): 0x60,
-    ("cool", "medium"): 0x40,
-    ("cool", "high"): 0x20,
-    ("heat", "auto"): 0x60,
+# byte[11] markers — which remote button the frame represents.
+_CMD_MARKER = {
+    "setpoint": 0x00,
+    "mode": 0x01,
+    "swing_vertical": 0x02,
+    "swing_horizontal": 0x03,
+    "fan": 0x04,
 }
-
-# byte[11] command markers (which remote button the frame represents).
-_CMD_FAN = 0x04
 _CMD_POWER_BUTTON = 0x05
-
-# Verified power-off command (mode-independent): byte[9]=0x00, byte[11]=0x05,
-# carrying the Cool/Auto constant bytes. The unit powers off regardless of mode.
-_POWER_OFF_B9 = 0x00
-
-
-def _byte4(mode: str, fan: str) -> int:
-    """byte[4] for a (mode, fan) pair, falling back to the mode's Auto value."""
-    return _BYTE4.get((mode, fan), _BYTE4[(mode, "auto")])
 
 
 def _celsius_setpoint_byte(temp_f: int) -> int:
-    """byte[1]: Celsius equivalent of the Fahrenheit setpoint."""
+    """byte[1] (upper 5 bits): Celsius equivalent of the Fahrenheit setpoint."""
     celsius = round((temp_f - 32) * 5 / 9)
     return (celsius - 8) << 3
 
@@ -97,32 +92,35 @@ def _fahrenheit_setpoint_byte(temp_f: int) -> int:
 
 
 class ComputedEncoder:
-    """Computes Costway IR frames algorithmically from state.
+    """Computes Costway IR frames algorithmically from full state.
 
-    Reproduces captured Cool (auto/low/med/high) and Heat (fan-auto) frames
-    byte-for-byte. ``command`` selects the byte[11] marker so a frame matches the
-    remote button it represents ("setpoint" for temperature/mode, "fan" for a fan
-    change). When powered off, emits the verified power-off frame.
+    Each field of CostwayState maps to dedicated bytes, so any combination of
+    mode/fan/swing/temperature reproduces real remote frames byte-for-byte.
+    ``command`` selects the byte[11] button marker. Powered off emits the verified
+    power-off frame (byte[9]=0x00, byte[11]=0x05).
     """
 
     def build_frame(self, state: CostwayState, command: str = "setpoint") -> list[int]:
         frame = [0] * FRAME_LEN
         frame[0] = 0xC3
-        frame[2] = 0xE0
         frame[1] = _celsius_setpoint_byte(state.target_temp_f)
         frame[10] = _fahrenheit_setpoint_byte(state.target_temp_f)
-        if state.power:
-            mode = _MODES[state.mode]
-            frame[1] |= mode["b1_flag"]
-            frame[4] = _byte4(state.mode, state.fan)
-            frame[6] = mode["b6"]
-            frame[9] = mode["b9_on"]
-            frame[11] = _CMD_FAN if command == "fan" else mode["b11_set"]
-        else:
-            frame[4] = _byte4("cool", "auto")
-            frame[6] = _MODES["cool"]["b6"]
-            frame[9] = _POWER_OFF_B9
+        if not state.power:
+            # Verified power-off frame: Cool / Auto / no swing, byte[9]=0x00,
+            # byte[11]=0x05. The unit powers off regardless of prior state.
+            frame[2] = _HSWING_OFF
+            frame[4] = _FAN_BYTE4["auto"]
+            frame[6] = _MODE["cool"]["b6"]
+            frame[9] = 0x00
             frame[11] = _CMD_POWER_BUTTON
+        else:
+            if state.swing_vertical:
+                frame[1] |= _VERTICAL_SWING_FLAG
+            frame[2] = _HSWING_ON if state.swing_horizontal else _HSWING_OFF
+            frame[4] = _FAN_BYTE4[state.fan]
+            frame[6] = _MODE[state.mode]["b6"]
+            frame[9] = _MODE[state.mode]["b9_on"]
+            frame[11] = _CMD_MARKER.get(command, _CMD_MARKER["setpoint"])
         frame[_CHECKSUM_INDEX] = sum(frame[:_CHECKSUM_INDEX]) & 0xFF
         return frame
 

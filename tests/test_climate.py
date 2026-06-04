@@ -104,3 +104,19 @@ async def test_set_fan_mode_uses_fan_command(hass):
     assert enc.last_command == "fan"
     # Setting fan while off turns the unit on (Cool).
     assert enc.last_state.power is True
+
+
+@pytest.mark.asyncio
+async def test_set_swing_modes(hass):
+    entity, enc = _make_entity(hass)
+    with patch(
+        "custom_components.costway_infrared.climate.async_send_timings",
+        new=AsyncMock(),
+    ):
+        await entity.async_set_swing_mode("on")
+        assert enc.last_state.swing_vertical is True
+        assert enc.last_command == "swing_vertical"
+        await entity.async_set_swing_horizontal_mode("on")
+    assert entity.swing_horizontal_mode == "on"
+    assert enc.last_state.swing_horizontal is True
+    assert enc.last_command == "swing_horizontal"
