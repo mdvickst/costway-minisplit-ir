@@ -97,7 +97,16 @@ def test_computed_encoder_encode_round_trips_through_renderer():
     assert rebuilt == frame
 
 
-def test_computed_encoder_power_off_not_yet_supported():
+def test_computed_encoder_power_off_matches_capture():
+    # Real power_off capture at 75F (Cool): byte[9]=0x00 (off), byte[11]=0x05 (power button).
+    expected = [0xC3,0x80,0xE0,0x00,0xA0,0x00,0x22,0x00,0x00,0x00,0xA6,0x05,0x90]
     enc = ComputedEncoder()
-    with pytest.raises(NotImplementedError):
-        enc.build_frame(CostwayState(power=False, target_temp_f=72))
+    assert enc.build_frame(CostwayState(power=False, target_temp_f=75)) == expected
+
+
+def test_computed_encoder_power_on_is_setpoint_frame():
+    # power=True keeps byte[9]=0x20 (on) and byte[11]=0x00 (normal setpoint).
+    enc = ComputedEncoder()
+    frame = enc.build_frame(CostwayState(power=True, target_temp_f=75))
+    assert frame[9] == 0x20
+    assert frame[11] == 0x00

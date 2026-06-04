@@ -48,9 +48,16 @@ def render_nec_timings(data_bytes: list[int]) -> list[int]:
 
 FRAME_LEN = 13
 
-# Constant bytes for Cool mode / fan Auto / power on (decoder LSB-first representation).
-_CONST_BYTES = {0: 0xC3, 2: 0xE0, 4: 0xA0, 6: 0x22, 9: 0x20}
+# Constant bytes for Cool mode / fan Auto (decoder LSB-first representation).
+_CONST_BYTES = {0: 0xC3, 2: 0xE0, 4: 0xA0, 6: 0x22}
 _CHECKSUM_INDEX = 12
+
+_POWER_INDEX = 9
+_COMMAND_INDEX = 11
+_POWER_ON = 0x20
+_POWER_OFF = 0x00
+_CMD_SETPOINT = 0x00
+_CMD_POWER_BUTTON = 0x05
 
 
 def _celsius_setpoint_byte(temp_f: int) -> int:
@@ -67,18 +74,23 @@ def _fahrenheit_setpoint_byte(temp_f: int) -> int:
 class ComputedEncoder:
     """Computes Costway IR frames algorithmically from state.
 
-    Reproduces captured Cool / fan-auto frames byte-for-byte. Power-off frames
-    are not yet characterized; build_frame raises for power=False until captured.
+    Reproduces captured Cool / fan-auto frames byte-for-byte. power=True emits a
+    setpoint frame (byte[9]=0x20, byte[11]=0x00); power=False emits a power-off
+    frame (byte[9]=0x00, byte[11]=0x05).
     """
 
     def build_frame(self, state: CostwayState) -> list[int]:
-        if not state.power:
-            raise NotImplementedError("power-off frame not yet captured")
         frame = [0] * FRAME_LEN
         for index, value in _CONST_BYTES.items():
             frame[index] = value
         frame[1] = _celsius_setpoint_byte(state.target_temp_f)
         frame[10] = _fahrenheit_setpoint_byte(state.target_temp_f)
+        if state.power:
+            frame[_POWER_INDEX] = _POWER_ON
+            frame[_COMMAND_INDEX] = _CMD_SETPOINT
+        else:
+            frame[_POWER_INDEX] = _POWER_OFF
+            frame[_COMMAND_INDEX] = _CMD_POWER_BUTTON
         frame[_CHECKSUM_INDEX] = sum(frame[:_CHECKSUM_INDEX]) & 0xFF
         return frame
 
