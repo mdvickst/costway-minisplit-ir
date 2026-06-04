@@ -110,3 +110,29 @@ def test_computed_encoder_power_on_is_setpoint_frame():
     frame = enc.build_frame(CostwayState(power=True, target_temp_f=75))
     assert frame[9] == 0x20
     assert frame[11] == 0x00
+
+
+# (temp_f, full 13-byte frame) decoded from tests/fixtures/labeled/heat_auto_<temp>f.txt
+HEAT_GOLDEN = [
+    (65, [0xC3,0x57,0xE0,0x00,0x60,0x00,0x82,0x00,0x00,0x30,0x92,0x01,0x9F]),
+    (66, [0xC3,0x5F,0xE0,0x00,0x60,0x00,0x82,0x00,0x00,0x30,0x94,0x01,0xA9]),
+]
+
+
+@pytest.mark.parametrize("temp_f,expected", HEAT_GOLDEN)
+def test_computed_encoder_heat_matches_capture(temp_f, expected):
+    enc = ComputedEncoder()
+    state = CostwayState(power=True, target_temp_f=temp_f, mode="heat")
+    assert enc.build_frame(state) == expected
+
+
+def test_state_mode_defaults_to_cool():
+    assert CostwayState(power=True, target_temp_f=72).mode == "cool"
+
+
+def test_power_off_is_mode_independent():
+    # Turning off while in heat still sends the verified Cool power-off frame.
+    enc = ComputedEncoder()
+    off_cool = enc.build_frame(CostwayState(power=False, target_temp_f=75, mode="cool"))
+    off_heat = enc.build_frame(CostwayState(power=False, target_temp_f=75, mode="heat"))
+    assert off_cool == off_heat

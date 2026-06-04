@@ -87,7 +87,13 @@ cool set   C3 80 E0 00 A0 00 22 00 00 20 A6 00 AB   (setpoint, for reference)
 - A dedicated power-**on** button frame (`byte[9]=0x20, byte[11]=0x05`) also exists; not
   needed unless on-unit testing shows a setpoint frame won't wake an off unit.
 
-## Mode: Cool vs Heat (characterized; HEAT is post-MVP)
+## Mode: Cool vs Heat (IMPLEMENTED)
+
+`CostwayState.mode` ("cool"/"heat") selects the byte set below; `ComputedEncoder`
+reproduces both modes' setpoint frames. OFF sends the verified mode-independent
+power-off frame. Heat-specific power-off was not separately captured (not needed,
+since the power-off command turns the unit off regardless of prior mode).
+
 
 Cool/fan-auto vs Heat/auto differ in bytes `[1, 4, 6, 9, 11]` (checksum follows):
 

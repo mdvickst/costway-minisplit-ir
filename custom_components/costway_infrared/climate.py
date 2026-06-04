@@ -51,7 +51,7 @@ class CostwayClimate(RestoreEntity, ClimateEntity):
     _attr_min_temp = MIN_TEMP_F
     _attr_max_temp = MAX_TEMP_F
     _attr_target_temperature_step = TEMP_STEP_F
-    _attr_hvac_modes = [HVACMode.OFF, HVACMode.COOL]
+    _attr_hvac_modes = [HVACMode.OFF, HVACMode.COOL, HVACMode.HEAT]
     _attr_supported_features = (
         ClimateEntityFeature.TARGET_TEMPERATURE
         | ClimateEntityFeature.TURN_ON
@@ -77,7 +77,7 @@ class CostwayClimate(RestoreEntity, ClimateEntity):
         await super().async_added_to_hass()
         last = await self.async_get_last_state()
         if last is not None:
-            if last.state in (HVACMode.OFF, HVACMode.COOL):
+            if last.state in (HVACMode.OFF, HVACMode.COOL, HVACMode.HEAT):
                 self._attr_hvac_mode = HVACMode(last.state)
             temp = last.attributes.get(ATTR_TEMPERATURE)
             if temp is not None:
@@ -87,6 +87,7 @@ class CostwayClimate(RestoreEntity, ClimateEntity):
         return CostwayState(
             power=self._attr_hvac_mode != HVACMode.OFF,
             target_temp_f=int(self._attr_target_temperature),
+            mode="heat" if self._attr_hvac_mode == HVACMode.HEAT else "cool",
         )
 
     async def _transmit(self, state: CostwayState) -> None:

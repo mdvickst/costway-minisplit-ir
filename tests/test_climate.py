@@ -61,3 +61,29 @@ async def test_set_temperature_clamps_to_range(hass):
     ):
         await entity.async_set_temperature(temperature=200)
     assert entity.target_temperature == 86  # MAX_TEMP_F
+
+
+@pytest.mark.asyncio
+async def test_heat_mode_threads_mode_into_state(hass):
+    entity, enc = _make_entity(hass)
+    with patch(
+        "custom_components.costway_infrared.climate.async_send_timings",
+        new=AsyncMock(),
+    ):
+        await entity.async_set_hvac_mode(HVACMode.HEAT)
+        await entity.async_set_temperature(temperature=68)
+    assert entity.hvac_mode == HVACMode.HEAT
+    assert enc.last_state == CostwayState(power=True, target_temp_f=68, mode="heat")
+
+
+@pytest.mark.asyncio
+async def test_heat_then_cool_switches_mode(hass):
+    entity, enc = _make_entity(hass)
+    with patch(
+        "custom_components.costway_infrared.climate.async_send_timings",
+        new=AsyncMock(),
+    ):
+        await entity.async_set_hvac_mode(HVACMode.HEAT)
+        assert enc.last_state.mode == "heat"
+        await entity.async_set_hvac_mode(HVACMode.COOL)
+    assert enc.last_state.mode == "cool"
