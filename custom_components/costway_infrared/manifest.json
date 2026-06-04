@@ -1,12 +1,13 @@
 {
   "domain": "costway_infrared",
   "name": "Costway Infrared",
-  "codeowners": ["@mark-vickstrom"],
+  "codeowners": ["@mdvickst"],
   "config_flow": true,
   "dependencies": ["infrared"],
-  "documentation": "https://github.com/mark-vickstrom/costway-minisplit-ir",
+  "documentation": "https://github.com/mdvickst/costway-minisplit-ir",
   "integration_type": "device",
   "iot_class": "assumed_state",
+  "issue_tracker": "https://github.com/mdvickst/costway-minisplit-ir/issues",
   "requirements": [],
-  "version": "0.1.0"
+  "version": "0.2.0"
 }
