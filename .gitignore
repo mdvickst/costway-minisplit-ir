@@ -7,3 +7,4 @@ venv/
 htmlcov/
 *.egg-info/
 .DS_Store
+.history/
