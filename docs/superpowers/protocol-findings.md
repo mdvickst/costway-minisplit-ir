@@ -34,26 +34,34 @@ captured frames** (see `verify` note below). We implement a computed encoder
 75  C3 80 E0 00 A0 00 22 00 00 20 A6  00  AB
 ```
 
-### Byte semantics
+### Byte semantics (COMPLETE — verified against all 12 labeled fixtures)
+
+Each feature maps to dedicated, independent bytes (decoder LSB-first view):
 
 | Byte | Meaning | Value / formula |
 |---|---|---|
 | 0 | Header / address | `0xC3` (constant) |
-| 1 | **Celsius setpoint** | `(round((°F − 32) × 5/9) − 8) << 3` |
-| 2 | Constant | `0xE0` |
+| 1 | **Celsius setpoint** (upper 5 bits) + **vertical swing** (low 3 bits) | `((round((°F−32)×5/9) − 8) << 3) \| (0x07 if vertical_swing else 0)` |
+| 2 | **Horizontal swing** | `0xE0` off / `0x00` on |
 | 3 | Constant | `0x00` |
-| 4 | Mode + fan + power state | `0xA0` = Cool / fan Auto / on |
+| 4 | **Fan speed** (mode-independent) | Auto `0xA0` / Low `0x60` / Medium `0x40` / High `0x20` |
 | 5 | Constant | `0x00` |
-| 6 | Constant | `0x22` |
-| 7 | Constant | `0x00` |
-| 8 | Constant | `0x00` |
-| 9 | Constant | `0x20` |
+| 6 | **Mode** | Cool `0x22` / Heat `0x82` |
+| 7, 8 | Constant | `0x00` |
+| 9 | **Power + mode** | Off `0x00` / Cool-on `0x20` / Heat-on `0x30` |
 | 10 | **Fahrenheit setpoint** | `(°F + 8) << 1` |
-| 11 | Constant | `0x00` |
+| 11 | **Command/button marker** | temp `0x00`, mode `0x01`, swing-V `0x02`, swing-H `0x03`, fan `0x04`, power `0x05` |
 | 12 | **Checksum** | `sum(bytes[0:12]) & 0xFF` |
 
-Verified: a generator using the three formulas + the constants above reproduces
-**all 11** captured 13-byte frames byte-for-byte.
+This supersedes the earlier (partly mistaken) analysis: `byte[4]` is fan-**only**
+(not mode+fan), mode lives in `byte[6]`/`byte[9]`, and the `byte[1]` low-3 bits are
+**vertical swing**, not the heat flag. The two earlier "heat auto 65/66" captures
+were actually Heat + fan **Low** + vertical-swing **on** (a stateless toggle left
+on). Swing is **absolute** in the frame (on/off are distinct), so Home Assistant
+commands it directly with no toggle drift.
+
+Verified: `ComputedEncoder` reproduces all 12 labeled fixtures (cool temps, cool
+fans, heat fans, both swings, power-off) byte-for-byte.
 
 ### Timings (from Pronto values × `0x6D × 0.241246` ≈ 26.3 µs/unit)
 
@@ -87,56 +95,13 @@ cool set   C3 80 E0 00 A0 00 22 00 00 20 A6 00 AB   (setpoint, for reference)
 - A dedicated power-**on** button frame (`byte[9]=0x20, byte[11]=0x05`) also exists; not
   needed unless on-unit testing shows a setpoint frame won't wake an off unit.
 
-## Mode: Cool vs Heat (IMPLEMENTED)
+## Feature status (all IMPLEMENTED in `ComputedEncoder` + climate)
 
-`CostwayState.mode` ("cool"/"heat") selects the byte set below; `ComputedEncoder`
-reproduces both modes' setpoint frames. OFF sends the verified mode-independent
-power-off frame. Heat-specific power-off was not separately captured (not needed,
-since the power-off command turns the unit off regardless of prior mode).
-
-
-Cool/fan-auto vs Heat/auto differ in bytes `[1, 4, 6, 9, 11]` (checksum follows):
-
-| byte | Cool | Heat | meaning |
-|---|---|---|---|
-| 1 (low 3 bits) | `000` | `111` | mode flag; upper 5 bits remain the °C setpoint |
-| 4 | `0xA0` | `0x60` | mode + fan |
-| 6 | `0x22` | `0x82` | mode |
-| 9 (on) | `0x20` | `0x30` | heat sets bit `0x10` |
-| 11 (setpoint) | `0x00` | `0x01` | mode marker |
-
-`byte[10]` (°F setpoint) and the checksum are mode-independent.
-
-## Fan speed (Cool IMPLEMENTED; Heat pending)
-
-`byte[4]` combines mode + fan. Cool captures at 72 °F:
-
-| Fan | byte[4] | byte[11] |
-|---|---|---|
-| Auto | `0xA0` | `0x00` (setpoint) |
-| Low | `0x60` | `0x04` (fan button) |
-| Medium | `0x40` | `0x04` |
-| High | `0x20` | `0x04` |
-
-`byte[11]` is the **command/button marker**: `0x00` cool-setpoint, `0x01`
-heat-setpoint, `0x02` swing-vertical, `0x03` swing-horizontal, `0x04` fan,
-`0x05` power. `ComputedEncoder.build_frame(state, command=...)` sets it.
-
-Heat + non-auto fan is **not yet captured** (`byte[4]` for those combos unknown);
-the encoder falls back to Heat/Auto until captured.
-
-## Swing (analysis — NOT yet implemented; needs disambiguation)
-
-At Cool / fan Auto / 72 °F (baseline `byte[1]=0x70`, `byte[2]=0xE0`):
-- **Vertical** → `byte[1]` low-3 bits flip `0x0`↔`0x7`; button marker `byte[11]=0x02`.
-- **Horizontal** → `byte[2]` `0xE0`→`0x00`; button marker `byte[11]=0x03`.
-
-**Open question:** the `byte[1]` low-3 bits that vertical swing flips are the
-**same bits currently used as the Heat mode flag** (`0x07`). Either those bits are
-vertical-swing-only (and the Heat captures happened to have vertical swing ON,
-meaning the Heat encoder's `byte[1] |= 0x07` is wrong), or they encode mode. Mode
-is independently distinguished by `byte[4]/[6]/[9]`. **Resolve with a Heat capture
-taken with vertical swing OFF** before implementing swing / trusting Heat.
+Mode, fan, vertical swing, and horizontal swing are all live and verified against
+the labeled fixtures — see the complete **Byte semantics** table above for the
+authoritative encoding. `CostwayState` carries `power, target_temp_f, mode, fan,
+swing_vertical, swing_horizontal`; `build_frame(state, command=...)` sets the
+`byte[11]` button marker. Power-off is the verified Cool/Auto/no-swing frame.
 
 ## Receiver / listening (HA 2026.6 — planned)
 
