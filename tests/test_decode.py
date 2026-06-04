@@ -52,3 +52,16 @@ def test_different_temps_decode_differently():
     a = decode_frame(frames[0])["bytes"]
     b = decode_frame(frames[1])["bytes"]
     assert a != b
+
+
+def test_comment_containing_marker_text_is_not_a_frame():
+    # A header/comment line may contain the literal "Received Pronto: data="
+    # phrase; it must not produce a spurious empty frame.
+    log = (
+        "# Paste the ESPHome 'Received Pronto: data=' block below\n"
+        "[..][I][remote.pronto:231]: Received Pronto: data=\n"
+        "[..][I][remote.pronto:239]: " + SYNTHETIC + "\n"
+    )
+    frames = extract_pronto_frames(log)
+    assert len(frames) == 1
+    assert decode_frame(frames[0])["bytes"] == [0x05]

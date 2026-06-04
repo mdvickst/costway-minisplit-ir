@@ -8,6 +8,7 @@ from pathlib import Path
 
 PRONTO_UNIT_US = 0.241246
 SPACE_ONE_THRESHOLD = 40  # space value above this is a logical 1
+MIN_FRAME_WORDS = 4  # a valid Pronto frame needs at least the 4-word header
 
 
 def parse_pronto_words(words: list[int]) -> dict:
@@ -51,14 +52,14 @@ def extract_pronto_frames(log_text: str) -> list[list[int]]:
     current: list[str] | None = None
     for line in log_text.splitlines():
         if "Received Pronto: data=" in line:
-            if current is not None:
+            if current is not None and len(current) >= MIN_FRAME_WORDS:
                 frames.append([int(w, 16) for w in current])
             current = []
             continue
         if current is not None and "remote.pronto" in line:
             hexpart = line.split("]:", 1)[-1].strip()
             current.extend(re.findall(r"[0-9A-Fa-f]{4}", hexpart))
-    if current:
+    if current is not None and len(current) >= MIN_FRAME_WORDS:
         frames.append([int(w, 16) for w in current])
     return frames
 
