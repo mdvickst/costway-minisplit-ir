@@ -136,3 +136,36 @@ def test_power_off_is_mode_independent():
     off_cool = enc.build_frame(CostwayState(power=False, target_temp_f=75, mode="cool"))
     off_heat = enc.build_frame(CostwayState(power=False, target_temp_f=75, mode="heat"))
     assert off_cool == off_heat
+
+
+# (fan, full 13-byte frame) decoded from tests/fixtures/labeled/cool_<fan>_72f.txt
+FAN_GOLDEN = [
+    ("low", [0xC3,0x70,0xE0,0x00,0x60,0x00,0x22,0x00,0x00,0x20,0xA0,0x04,0x59]),
+    ("medium", [0xC3,0x70,0xE0,0x00,0x40,0x00,0x22,0x00,0x00,0x20,0xA0,0x04,0x39]),
+    ("high", [0xC3,0x70,0xE0,0x00,0x20,0x00,0x22,0x00,0x00,0x20,0xA0,0x04,0x19]),
+]
+
+
+@pytest.mark.parametrize("fan,expected", FAN_GOLDEN)
+def test_computed_encoder_cool_fan_matches_capture(fan, expected):
+    enc = ComputedEncoder()
+    state = CostwayState(power=True, target_temp_f=72, fan=fan)
+    assert enc.build_frame(state, command="fan") == expected
+
+
+def test_fan_auto_setpoint_frame_unchanged():
+    # fan defaults to auto; a plain setpoint keeps byte[4]=0xA0, byte[11]=0x00.
+    enc = ComputedEncoder()
+    frame = enc.build_frame(CostwayState(power=True, target_temp_f=72))
+    assert frame[4] == 0xA0
+    assert frame[11] == 0x00
+
+
+def test_heat_fan_falls_back_to_auto_until_captured():
+    # Heat + non-auto fan is not yet captured; byte[4] falls back to Heat/Auto.
+    enc = ComputedEncoder()
+    auto = enc.build_frame(CostwayState(power=True, target_temp_f=65, mode="heat"))
+    high = enc.build_frame(
+        CostwayState(power=True, target_temp_f=65, mode="heat", fan="high")
+    )
+    assert auto[4] == high[4] == 0x60

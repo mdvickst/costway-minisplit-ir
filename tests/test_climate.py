@@ -11,9 +11,11 @@ from custom_components.costway_infrared.encoder import CostwayState
 class FakeEncoder:
     def __init__(self):
         self.last_state = None
+        self.last_command = None
 
-    def encode(self, state: CostwayState):
+    def encode(self, state: CostwayState, command: str = "setpoint"):
         self.last_state = state
+        self.last_command = command
         return [1, 2, 3]
 
 
@@ -87,3 +89,18 @@ async def test_heat_then_cool_switches_mode(hass):
         assert enc.last_state.mode == "heat"
         await entity.async_set_hvac_mode(HVACMode.COOL)
     assert enc.last_state.mode == "cool"
+
+
+@pytest.mark.asyncio
+async def test_set_fan_mode_uses_fan_command(hass):
+    entity, enc = _make_entity(hass)
+    with patch(
+        "custom_components.costway_infrared.climate.async_send_timings",
+        new=AsyncMock(),
+    ):
+        await entity.async_set_fan_mode("low")
+    assert entity.fan_mode == "low"
+    assert enc.last_state.fan == "low"
+    assert enc.last_command == "fan"
+    # Setting fan while off turns the unit on (Cool).
+    assert enc.last_state.power is True
