@@ -68,14 +68,39 @@ Verified: a generator using the three formulas + the constants above reproduces
 
 These match the defaults already in `encoder.py`.
 
-## Open items (need more captures)
+## Power on/off (verified)
 
-- **Power off / power on frames** — not yet captured. `byte[4]=0xA0` is the
-  cool/fan-auto/**on** state; the power-off frame likely changes `byte[4]` (and the
-  checksum follows). Needed to implement `HVACMode.OFF`. Capture `power_off.txt`
-  and `power_on.txt`.
-- **Mode / fan bytes** — out of MVP scope; `byte[4]` is the candidate when we
-  extend later.
+Captured at 75 °F, Cool:
+```
+power_off  C3 80 E0 00 A0 00 22 00 00 00 A6 05 90
+power_on   C3 80 E0 00 A0 00 22 00 00 20 A6 05 B0
+cool set   C3 80 E0 00 A0 00 22 00 00 20 A6 00 AB   (setpoint, for reference)
+```
+
+- **`byte[9]` = power state:** `0x20` = on, `0x00` = off.
+- **`byte[11]` = command marker:** `0x00` = normal setpoint, `0x05` = power-button press.
+- Checksum follows automatically (`sum(bytes[0:12]) & 0xFF`).
+
+**Encoder model (MVP):**
+- `power=True` → setpoint frame: `byte[9]=0x20, byte[11]=0x00` (matches all 11 temp captures).
+- `power=False` → power-off frame: `byte[9]=0x00, byte[11]=0x05` (matches `power_off` capture).
+- A dedicated power-**on** button frame (`byte[9]=0x20, byte[11]=0x05`) also exists; not
+  needed unless on-unit testing shows a setpoint frame won't wake an off unit.
+
+## Mode: Cool vs Heat (characterized; HEAT is post-MVP)
+
+Cool/fan-auto vs Heat/auto differ in bytes `[1, 4, 6, 9, 11]` (checksum follows):
+
+| byte | Cool | Heat | meaning |
+|---|---|---|---|
+| 1 (low 3 bits) | `000` | `111` | mode flag; upper 5 bits remain the °C setpoint |
+| 4 | `0xA0` | `0x60` | mode + fan |
+| 6 | `0x22` | `0x82` | mode |
+| 9 (on) | `0x20` | `0x30` | heat sets bit `0x10` |
+| 11 (setpoint) | `0x00` | `0x01` | mode marker |
+
+`byte[10]` (°F setpoint) and the checksum are mode-independent. Fan-speed bytes
+remain uncharacterized (only fan-Auto captured).
 
 ## infrared platform API
 
