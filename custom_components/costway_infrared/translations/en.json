@@ -1,0 +1,16 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Costway Minisplit",
+        "data": {
+          "emitter": "Infrared emitter",
+          "name": "Name"
+        }
+      }
+    },
+    "abort": {
+      "no_emitters": "No infrared emitters are available. Set up an infrared emitter (e.g. ESPHome / XIAO IR Mate) first."
+    }
+  }
+}

@@ -1,0 +1,63 @@
+from unittest.mock import AsyncMock, patch
+
+import pytest
+
+from homeassistant.components.climate import HVACMode
+
+from custom_components.costway_infrared.climate import CostwayClimate
+from custom_components.costway_infrared.encoder import CostwayState
+
+
+class FakeEncoder:
+    def __init__(self):
+        self.last_state = None
+
+    def encode(self, state: CostwayState):
+        self.last_state = state
+        return [1, 2, 3]
+
+
+def _make_entity(hass):
+    enc = FakeEncoder()
+    entity = CostwayClimate("entry1", "Costway", "infrared.studio", enc)
+    entity.hass = hass
+    # Bare entity isn't registered with the entity platform, so writing state
+    # would fail; neutralize it for these unit tests.
+    entity.async_write_ha_state = lambda: None
+    return entity, enc
+
+
+@pytest.mark.asyncio
+async def test_set_temperature_sends_and_updates_state(hass):
+    entity, enc = _make_entity(hass)
+    with patch(
+        "custom_components.costway_infrared.climate.async_send_timings",
+        new=AsyncMock(),
+    ) as mock_send:
+        await entity.async_set_temperature(temperature=72)
+    assert entity.target_temperature == 72
+    assert enc.last_state == CostwayState(power=True, target_temp_f=72)
+    assert mock_send.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_turn_off_sends_power_off(hass):
+    entity, enc = _make_entity(hass)
+    with patch(
+        "custom_components.costway_infrared.climate.async_send_timings",
+        new=AsyncMock(),
+    ):
+        await entity.async_set_hvac_mode(HVACMode.OFF)
+    assert entity.hvac_mode == HVACMode.OFF
+    assert enc.last_state.power is False
+
+
+@pytest.mark.asyncio
+async def test_set_temperature_clamps_to_range(hass):
+    entity, _enc = _make_entity(hass)
+    with patch(
+        "custom_components.costway_infrared.climate.async_send_timings",
+        new=AsyncMock(),
+    ):
+        await entity.async_set_temperature(temperature=200)
+    assert entity.target_temperature == 86  # MAX_TEMP_F

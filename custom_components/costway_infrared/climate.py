@@ -1,0 +1,116 @@
+"""Climate entity for the Costway minisplit."""
+
+from __future__ import annotations
+
+from homeassistant.components.climate import (
+    ClimateEntity,
+    ClimateEntityFeature,
+    HVACMode,
+)
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.restore_state import RestoreEntity
+
+from .const import (
+    CONF_EMITTER,
+    CONF_NAME,
+    DOMAIN,
+    MAX_TEMP_F,
+    MIN_TEMP_F,
+    TEMP_STEP_F,
+)
+from .encoder import CostwayEncoder, CostwayState
+from .transmit import async_send_timings
+
+
+async def async_setup_entry(
+    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
+) -> None:
+    """Set up the climate entity from a config entry."""
+    encoder: CostwayEncoder = hass.data[DOMAIN][entry.entry_id]
+    async_add_entities(
+        [
+            CostwayClimate(
+                entry.entry_id,
+                entry.data.get(CONF_NAME, "Costway Minisplit"),
+                entry.data[CONF_EMITTER],
+                encoder,
+            )
+        ]
+    )
+
+
+class CostwayClimate(RestoreEntity, ClimateEntity):
+    """Optimistic, fire-and-forget climate entity for the Costway minisplit."""
+
+    _attr_has_entity_name = True
+    _attr_name = None
+    _attr_temperature_unit = UnitOfTemperature.FAHRENHEIT
+    _attr_min_temp = MIN_TEMP_F
+    _attr_max_temp = MAX_TEMP_F
+    _attr_target_temperature_step = TEMP_STEP_F
+    _attr_hvac_modes = [HVACMode.OFF, HVACMode.COOL]
+    _attr_supported_features = (
+        ClimateEntityFeature.TARGET_TEMPERATURE
+        | ClimateEntityFeature.TURN_ON
+        | ClimateEntityFeature.TURN_OFF
+    )
+
+    def __init__(
+        self,
+        entry_id: str,
+        name: str,
+        emitter_entity_id: str,
+        encoder: CostwayEncoder,
+    ) -> None:
+        self._encoder = encoder
+        self._emitter_entity_id = emitter_entity_id
+        self._attr_unique_id = entry_id
+        self._attr_device_info = {"identifiers": {(DOMAIN, entry_id)}, "name": name}
+        self._attr_hvac_mode = HVACMode.OFF
+        self._attr_target_temperature = 72
+
+    async def async_added_to_hass(self) -> None:
+        """Restore previous optimistic state."""
+        await super().async_added_to_hass()
+        last = await self.async_get_last_state()
+        if last is not None:
+            if last.state in (HVACMode.OFF, HVACMode.COOL):
+                self._attr_hvac_mode = HVACMode(last.state)
+            temp = last.attributes.get(ATTR_TEMPERATURE)
+            if temp is not None:
+                self._attr_target_temperature = int(temp)
+
+    def _current_state(self) -> CostwayState:
+        return CostwayState(
+            power=self._attr_hvac_mode != HVACMode.OFF,
+            target_temp_f=int(self._attr_target_temperature),
+        )
+
+    async def _transmit(self, state: CostwayState) -> None:
+        await async_send_timings(
+            self.hass, self._emitter_entity_id, self._encoder.encode(state)
+        )
+
+    async def async_set_temperature(self, **kwargs) -> None:
+        temp = kwargs.get(ATTR_TEMPERATURE)
+        if temp is None:
+            return
+        self._attr_target_temperature = max(MIN_TEMP_F, min(MAX_TEMP_F, int(temp)))
+        if self._attr_hvac_mode == HVACMode.OFF:
+            self._attr_hvac_mode = HVACMode.COOL
+        await self._transmit(self._current_state())
+        self.async_write_ha_state()
+
+    async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
+        self._attr_hvac_mode = hvac_mode
+        await self._transmit(self._current_state())
+        self.async_write_ha_state()
+
+    async def async_turn_on(self) -> None:
+        await self.async_set_hvac_mode(HVACMode.COOL)
+
+    async def async_turn_off(self) -> None:
+        await self.async_set_hvac_mode(HVACMode.OFF)
