@@ -1,3 +1,6 @@
+from pathlib import Path
+
+from tools.decode import extract_pronto_frames, decode_frame
 from custom_components.costway_infrared.encoder import (
     CostwayState,
     render_nec_timings,
@@ -28,3 +31,23 @@ def test_render_nec_timings_structure():
     # second bit is 0: mark then ZERO space
     assert timings[4] == BIT_MARK_US
     assert timings[5] == ZERO_SPACE_US
+
+
+FIXTURE = Path(__file__).parent / "fixtures" / "sample_log.txt"
+
+
+def _timings_to_bits(timings):
+    # Skip leader (first 2). Pairs of (mark, space); stop is the final mark+space.
+    body = timings[2:-2]
+    bits = []
+    for i in range(0, len(body), 2):
+        space = body[i + 1]
+        bits.append(1 if space > 1000 else 0)
+    return bits
+
+
+def test_render_matches_captured_frame_bits():
+    frame = extract_pronto_frames(FIXTURE.read_text())[0]
+    decoded = decode_frame(frame)
+    timings = render_nec_timings(decoded["bytes"])
+    assert _timings_to_bits(timings) == decoded["bits"]
