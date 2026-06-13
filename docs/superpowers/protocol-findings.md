@@ -60,6 +60,18 @@ were actually Heat + fan **Low** + vertical-swing **on** (a stateless toggle lef
 on). Swing is **absolute** in the frame (on/off are distinct), so Home Assistant
 commands it directly with no toggle drift.
 
+**Swing bits ride in every frame (confirmed across all 26 captures).** The
+remote's swing buttons are toggles in the UX, but the remote tracks both swing
+states internally (no display for them) and stamps the current absolute values
+into *every* frame — temp, fan, mode, power alike. Evidence: vertical presses
+alternate `7→0` within a session (frame carries the *new* state); the horizontal
+bit set during the swing captures persisted into all later heat temp/fan frames.
+Two consecutive-looking horizontal captures can therefore be identical — parity
+of an undisplayed toggle isn't observable. Consequences: (1) the receiver sync
+re-learns swing state from *any* remote press, not just swing presses; (2) every
+HA-sent command also enforces HA's swing belief on the unit — configure the
+receiver so this stays in sync.
+
 Verified: `ComputedEncoder` reproduces all 12 labeled fixtures (cool temps, cool
 fans, heat fans, both swings, power-off) byte-for-byte.
 
