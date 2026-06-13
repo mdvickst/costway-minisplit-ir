@@ -103,14 +103,23 @@ authoritative encoding. `CostwayState` carries `power, target_temp_f, mode, fan,
 swing_vertical, swing_horizontal`; `build_frame(state, command=...)` sets the
 `byte[11]` button marker. Power-off is the verified Cool/Auto/no-swing frame.
 
-## Receiver / listening (HA 2026.6 — planned)
+## Receiver / listening (HA 2026.6 — IMPLEMENTED)
 
-`homeassistant.components.infrared.async_subscribe_receiver(hass, entity_id,
-callback)` delivers an `InfraredReceivedSignal` (unsubscribe callable returned);
-device integrations can instead extend `InfraredReceiverConsumerEntity` and
-implement `_handle_signal(signal)`. Plan: subscribe to the XIAO receiver, decode
-incoming frames (runtime port of `tools/decode.py`), and update HA state so the
-physical remote keeps HA in sync. (Needs `InfraredReceivedSignal` structure.)
+`InfraredReceivedSignal` is a frozen dataclass: `timings: list[int]` (signed µs,
+positive mark / negative space) + `modulation: int | None`.
+`infrared.async_subscribe_receiver(hass, entity_id, callback)` returns an
+unsubscribe callable.
+
+Implementation: `receive.py` is the exact inverse of the encoder —
+`decode_timings()` (tolerant thresholds for jitter; validates leader, 104-bit
+length, `0xC3` header, and checksum) and `frame_to_state()` (rejects implausible
+byte values). The climate entity subscribes when an optional **receiver** is
+configured (config flow entity selector; reconfigure step supported) and syncs
+HA state from any valid frame it hears. Power-off frames only update the power
+aspect (their other bytes are fixed defaults). Echoes of our own transmissions
+decode to the state just set, so they are harmless no-ops. Verified: 1728-state
+synthetic round-trip + all 26 real captures decode (with jitter); TV-remote
+bursts and corrupted frames are rejected.
 
 ## infrared platform API (HA 2026.4, from home-assistant/core `dev`)
 

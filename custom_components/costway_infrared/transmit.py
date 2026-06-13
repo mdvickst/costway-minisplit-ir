@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from homeassistant.components import infrared
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant
 from infrared_protocols.commands import Command
 
 from .encoder import CARRIER_HZ
@@ -37,3 +39,12 @@ async def async_send_timings(
 def async_get_emitter_ids(hass: HomeAssistant) -> list[str]:
     """Return entity_ids of available infrared emitters."""
     return infrared.async_get_emitters(hass)
+
+
+def async_subscribe_receiver(
+    hass: HomeAssistant,
+    receiver_entity_id: str,
+    signal_callback: Callable[[infrared.InfraredReceivedSignal], None],
+) -> CALLBACK_TYPE:
+    """Subscribe to IR signals from a receiver entity; returns unsubscribe."""
+    return infrared.async_subscribe_receiver(hass, receiver_entity_id, signal_callback)

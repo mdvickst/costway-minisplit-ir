@@ -5,12 +5,28 @@
         "title": "Costway Minisplit",
         "data": {
           "emitter": "Infrared emitter",
+          "receiver": "Infrared receiver (optional)",
           "name": "Name"
+        },
+        "data_description": {
+          "receiver": "If set, signals from the physical remote are decoded to keep Home Assistant's state in sync."
+        }
+      },
+      "reconfigure": {
+        "title": "Reconfigure Costway Minisplit",
+        "data": {
+          "emitter": "Infrared emitter",
+          "receiver": "Infrared receiver (optional)",
+          "name": "Name"
+        },
+        "data_description": {
+          "receiver": "If set, signals from the physical remote are decoded to keep Home Assistant's state in sync."
         }
       }
     },
     "abort": {
-      "no_emitters": "No infrared emitters are available. Set up an infrared emitter (e.g. ESPHome / XIAO IR Mate) first."
+      "no_emitters": "No infrared emitters are available. Set up an infrared emitter (e.g. ESPHome / XIAO IR Mate) first.",
+      "reconfigure_successful": "Configuration updated."
     }
   }
 }

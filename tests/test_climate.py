@@ -120,3 +120,59 @@ async def test_set_swing_modes(hass):
     assert entity.swing_horizontal_mode == "on"
     assert enc.last_state.swing_horizontal is True
     assert enc.last_command == "swing_horizontal"
+
+
+class FakeSignal:
+    def __init__(self, timings):
+        self.timings = timings
+        self.modulation = 38000
+
+
+def _signed(timings):
+    return [v if i % 2 == 0 else -v for i, v in enumerate(timings)]
+
+
+@pytest.mark.asyncio
+async def test_received_remote_frame_syncs_state(hass):
+    from custom_components.costway_infrared.encoder import ComputedEncoder
+
+    entity, _enc = _make_entity(hass)
+    real = ComputedEncoder()
+    # Simulate the physical remote setting Heat / 68F / fan high / vswing on.
+    remote_state = CostwayState(
+        power=True, target_temp_f=68, mode="heat", fan="high", swing_vertical=True
+    )
+    entity._handle_ir_signal(FakeSignal(_signed(real.encode(remote_state))))
+    assert entity.hvac_mode == HVACMode.HEAT
+    assert entity.target_temperature == 68
+    assert entity.fan_mode == "high"
+    assert entity.swing_mode == "on"
+    assert entity.swing_horizontal_mode == "off"
+
+
+@pytest.mark.asyncio
+async def test_received_power_off_only_sets_off(hass):
+    from custom_components.costway_infrared.encoder import ComputedEncoder
+
+    entity, _enc = _make_entity(hass)
+    entity._attr_hvac_mode = HVACMode.HEAT
+    entity._attr_target_temperature = 68
+    entity._attr_fan_mode = "high"
+    real = ComputedEncoder()
+    off = CostwayState(power=False, target_temp_f=75)
+    entity._handle_ir_signal(FakeSignal(_signed(real.encode(off))))
+    # Off frame carries fixed defaults; only power should change.
+    assert entity.hvac_mode == HVACMode.OFF
+    assert entity.target_temperature == 68
+    assert entity.fan_mode == "high"
+
+
+@pytest.mark.asyncio
+async def test_unrelated_ir_signal_is_ignored(hass):
+    entity, _enc = _make_entity(hass)
+    entity._attr_hvac_mode = HVACMode.COOL
+    entity._attr_target_temperature = 71
+    # NEC 32-bit TV remote burst: decoder must reject it, state untouched.
+    entity._handle_ir_signal(FakeSignal([9000, -4500] + [560, -560] * 32 + [560]))
+    assert entity.hvac_mode == HVACMode.COOL
+    assert entity.target_temperature == 71

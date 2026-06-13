@@ -18,20 +18,22 @@ from homeassistant.components.climate import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import (
     CONF_EMITTER,
     CONF_NAME,
+    CONF_RECEIVER,
     DOMAIN,
     MAX_TEMP_F,
     MIN_TEMP_F,
     TEMP_STEP_F,
 )
 from .encoder import CostwayEncoder, CostwayState
-from .transmit import async_send_timings
+from .receive import decode_timings, frame_to_state
+from .transmit import async_send_timings, async_subscribe_receiver
 
 
 async def async_setup_entry(
@@ -46,6 +48,7 @@ async def async_setup_entry(
                 entry.data.get(CONF_NAME, "Costway Minisplit"),
                 entry.data[CONF_EMITTER],
                 encoder,
+                entry.data.get(CONF_RECEIVER),
             )
         ]
     )
@@ -79,9 +82,11 @@ class CostwayClimate(RestoreEntity, ClimateEntity):
         name: str,
         emitter_entity_id: str,
         encoder: CostwayEncoder,
+        receiver_entity_id: str | None = None,
     ) -> None:
         self._encoder = encoder
         self._emitter_entity_id = emitter_entity_id
+        self._receiver_entity_id = receiver_entity_id
         self._attr_unique_id = entry_id
         self._attr_device_info = {"identifiers": {(DOMAIN, entry_id)}, "name": name}
         self._attr_hvac_mode = HVACMode.OFF
@@ -109,6 +114,44 @@ class CostwayClimate(RestoreEntity, ClimateEntity):
             swing_h = last.attributes.get(ATTR_SWING_HORIZONTAL_MODE)
             if swing_h in self._attr_swing_horizontal_modes:
                 self._attr_swing_horizontal_mode = swing_h
+        if self._receiver_entity_id:
+            self.async_on_remove(
+                async_subscribe_receiver(
+                    self.hass, self._receiver_entity_id, self._handle_ir_signal
+                )
+            )
+
+    @callback
+    def _handle_ir_signal(self, signal) -> None:
+        """Sync state from an IR frame seen by the receiver (e.g. the remote).
+
+        Frames that fail header/checksum validation are ignored, so unrelated
+        IR traffic is harmless. Echoes of our own transmissions decode to the
+        state we just set, making this a no-op for them.
+        """
+        frame = decode_timings(signal.timings)
+        if frame is None:
+            return
+        state = frame_to_state(frame)
+        if state is None:
+            return
+        if not state.power:
+            # The off frame carries fixed defaults, not real state — only
+            # update the power aspect.
+            self._attr_hvac_mode = HVACMode.OFF
+        else:
+            self._attr_hvac_mode = (
+                HVACMode.HEAT if state.mode == "heat" else HVACMode.COOL
+            )
+            self._attr_target_temperature = max(
+                MIN_TEMP_F, min(MAX_TEMP_F, state.target_temp_f)
+            )
+            self._attr_fan_mode = state.fan
+            self._attr_swing_mode = SWING_ON if state.swing_vertical else SWING_OFF
+            self._attr_swing_horizontal_mode = (
+                SWING_ON if state.swing_horizontal else SWING_OFF
+            )
+        self.async_write_ha_state()
 
     def _current_state(self) -> CostwayState:
         return CostwayState(

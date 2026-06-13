@@ -26,9 +26,11 @@ A standard Home Assistant `climate` entity exposing:
 - **Vertical swing** (on / off)
 - **Horizontal swing** (on / off)
 
-Control is one‑way and **fire‑and‑forget** (like the LG infrared integration):
-there is no feedback channel, so Home Assistant keeps an optimistic assumed state
-that is restored across restarts.
+Commands are fire‑and‑forget, and Home Assistant keeps an optimistic assumed
+state that is restored across restarts. Optionally, configure an IR **receiver**
+(Home Assistant 2026.6+) and the integration also **listens**: when the physical
+remote is used, the received frame is decoded and Home Assistant's state stays
+in sync instead of going stale.
 
 ## Requirements
 
@@ -60,7 +62,12 @@ Copy `custom_components/costway_infrared/` into your Home Assistant
 2. Select the **infrared emitter** entity to transmit through (the integration
    aborts with *no emitters* if none are configured yet — set up the `infrared`
    integration first).
-3. Optionally name the device.
+3. Optionally select an **infrared receiver** entity (HA 2026.6+) to keep state
+   in sync when the physical remote is used.
+4. Optionally name the device.
+
+To add or change the receiver later, use **Reconfigure** on the integration
+entry — no need to remove and re‑add it.
 
 A climate card appears with temperature, mode, fan, and swing controls. Point the
 emitter at the minisplit.
@@ -83,8 +90,8 @@ sends it via `infrared.async_send_command()`.
 
 ## Limitations & roadmap
 
-- **Assumed state.** Using the physical remote can desync Home Assistant.
-  Planned: subscribe to the IR **receiver** (HA 2026.6) to keep state in sync.
+- Without a configured receiver, state is assumed and using the physical remote
+  can desync Home Assistant. Configure the optional **receiver** to fix this.
 - Fan speeds beyond Auto/Low/Medium/High and additional modes (dry/fan‑only) are
   not yet mapped.
 

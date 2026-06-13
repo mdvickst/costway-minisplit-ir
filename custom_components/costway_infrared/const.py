@@ -3,6 +3,7 @@
 DOMAIN = "costway_infrared"
 
 CONF_EMITTER = "emitter"
+CONF_RECEIVER = "receiver"
 CONF_NAME = "name"
 
 # Costway remote is Fahrenheit-native.
