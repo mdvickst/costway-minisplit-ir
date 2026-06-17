@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from homeassistant.components.climate import (
     ATTR_FAN_MODE,
     ATTR_SWING_HORIZONTAL_MODE,
@@ -35,12 +37,19 @@ from .encoder import CostwayEncoder, CostwayState
 from .receive import decode_timings, frame_to_state
 from .transmit import async_send_timings, async_subscribe_receiver
 
+_LOGGER = logging.getLogger(__name__)
+
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
     """Set up the climate entity from a config entry."""
     encoder: CostwayEncoder = hass.data[DOMAIN][entry.entry_id]
+    _LOGGER.debug(
+        "Setting up Costway climate: emitter=%r, receiver=%r",
+        entry.data.get(CONF_EMITTER),
+        entry.data.get(CONF_RECEIVER),
+    )
     async_add_entities(
         [
             CostwayClimate(
@@ -114,12 +123,30 @@ class CostwayClimate(RestoreEntity, ClimateEntity):
             swing_h = last.attributes.get(ATTR_SWING_HORIZONTAL_MODE)
             if swing_h in self._attr_swing_horizontal_modes:
                 self._attr_swing_horizontal_mode = swing_h
-        if self._receiver_entity_id:
-            self.async_on_remove(
-                async_subscribe_receiver(
-                    self.hass, self._receiver_entity_id, self._handle_ir_signal
-                )
+        if not self._receiver_entity_id:
+            _LOGGER.debug(
+                "%s: no IR receiver configured; state sync from the physical "
+                "remote is disabled (use Reconfigure to set one)",
+                self.entity_id,
             )
+            return
+        try:
+            unsubscribe = async_subscribe_receiver(
+                self.hass, self._receiver_entity_id, self._handle_ir_signal
+            )
+        except Exception:  # noqa: BLE001 - surface any subscribe failure to the user
+            _LOGGER.exception(
+                "%s: failed to subscribe to IR receiver %r",
+                self.entity_id,
+                self._receiver_entity_id,
+            )
+            return
+        self.async_on_remove(unsubscribe)
+        _LOGGER.debug(
+            "%s: subscribed to IR receiver %r for state sync",
+            self.entity_id,
+            self._receiver_entity_id,
+        )
 
     @callback
     def _handle_ir_signal(self, signal) -> None:
@@ -129,12 +156,38 @@ class CostwayClimate(RestoreEntity, ClimateEntity):
         IR traffic is harmless. Echoes of our own transmissions decode to the
         state we just set, making this a no-op for them.
         """
-        frame = decode_timings(signal.timings)
+        timings = getattr(signal, "timings", None)
+        _LOGGER.debug(
+            "%s: IR signal received from %r: modulation=%s, %d timings, first=%s",
+            self.entity_id,
+            self._receiver_entity_id,
+            getattr(signal, "modulation", None),
+            len(timings) if timings is not None else -1,
+            timings[:8] if timings else timings,
+        )
+        if timings is None:
+            return
+        frame = decode_timings(timings)
         if frame is None:
+            _LOGGER.debug(
+                "%s: signal did not decode as a Costway frame (ignored)",
+                self.entity_id,
+            )
             return
         state = frame_to_state(frame)
         if state is None:
+            _LOGGER.debug(
+                "%s: decoded frame %s but values were implausible (ignored)",
+                self.entity_id,
+                [f"0x{b:02X}" for b in frame],
+            )
             return
+        _LOGGER.debug(
+            "%s: decoded remote frame %s -> %s",
+            self.entity_id,
+            [f"0x{b:02X}" for b in frame],
+            state,
+        )
         if not state.power:
             # The off frame carries fixed defaults, not real state — only
             # update the power aspect.
