@@ -176,3 +176,32 @@ async def test_unrelated_ir_signal_is_ignored(hass):
     entity._handle_ir_signal(FakeSignal([9000, -4500] + [560, -560] * 32 + [560]))
     assert entity.hvac_mode == HVACMode.COOL
     assert entity.target_temperature == 71
+
+
+@pytest.mark.asyncio
+async def test_subscribes_only_when_receiver_available(hass):
+    from unittest.mock import MagicMock
+
+    enc = FakeEncoder()
+    entity = CostwayClimate("e1", "Costway", "infrared.studio", enc, "infrared.rx")
+    entity.hass = hass
+    unsub = MagicMock()
+    with patch(
+        "custom_components.costway_infrared.climate.async_subscribe_receiver",
+        return_value=unsub,
+    ) as sub:
+        # Receiver not present / unavailable -> no subscription.
+        hass.states.async_set("infrared.rx", "unavailable")
+        entity._async_update_receiver_subscription()
+        assert sub.call_count == 0
+
+        # Receiver becomes available -> subscribe exactly once (idempotent).
+        hass.states.async_set("infrared.rx", "2026-06-01T00:00:00.000")
+        entity._async_update_receiver_subscription()
+        entity._async_update_receiver_subscription()
+        assert sub.call_count == 1
+
+        # Receiver goes away -> unsubscribe.
+        hass.states.async_set("infrared.rx", "unavailable")
+        entity._async_update_receiver_subscription()
+        assert unsub.call_count == 1

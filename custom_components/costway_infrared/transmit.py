@@ -41,6 +41,11 @@ def async_get_emitter_ids(hass: HomeAssistant) -> list[str]:
     return infrared.async_get_emitters(hass)
 
 
+def async_get_receiver_ids(hass: HomeAssistant) -> list[str]:
+    """Return entity_ids of available infrared receivers."""
+    return infrared.async_get_receivers(hass)
+
+
 def async_subscribe_receiver(
     hass: HomeAssistant,
     receiver_entity_id: str,

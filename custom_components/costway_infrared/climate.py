@@ -19,9 +19,10 @@ from homeassistant.components.climate import (
     HVACMode,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.const import ATTR_TEMPERATURE, STATE_UNAVAILABLE, UnitOfTemperature
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import (
@@ -35,7 +36,11 @@ from .const import (
 )
 from .encoder import CostwayEncoder, CostwayState
 from .receive import decode_timings, frame_to_state
-from .transmit import async_send_timings, async_subscribe_receiver
+from .transmit import (
+    async_get_receiver_ids,
+    async_send_timings,
+    async_subscribe_receiver,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -96,6 +101,7 @@ class CostwayClimate(RestoreEntity, ClimateEntity):
         self._encoder = encoder
         self._emitter_entity_id = emitter_entity_id
         self._receiver_entity_id = receiver_entity_id
+        self._remove_signal_subscription: CALLBACK_TYPE | None = None
         self._attr_unique_id = entry_id
         self._attr_device_info = {"identifiers": {(DOMAIN, entry_id)}, "name": name}
         self._attr_hvac_mode = HVACMode.OFF
@@ -124,29 +130,79 @@ class CostwayClimate(RestoreEntity, ClimateEntity):
             if swing_h in self._attr_swing_horizontal_modes:
                 self._attr_swing_horizontal_mode = swing_h
         if not self._receiver_entity_id:
-            _LOGGER.debug(
-                "%s: no IR receiver configured; state sync from the physical "
-                "remote is disabled (use Reconfigure to set one)",
+            _LOGGER.info(
+                "%s: no IR receiver configured; physical-remote state sync is "
+                "disabled. Use the integration's Reconfigure option to set one.",
                 self.entity_id,
             )
             return
+
+        available = async_get_receiver_ids(self.hass)
+        _LOGGER.info(
+            "%s: enabling remote sync via receiver %r. Infrared receivers Home "
+            "Assistant currently sees: %s",
+            self.entity_id,
+            self._receiver_entity_id,
+            available or "(none)",
+        )
+        if self._receiver_entity_id not in available:
+            _LOGGER.warning(
+                "%s: configured receiver %r is not among the available infrared "
+                "receivers %s. Will keep watching in case it loads later.",
+                self.entity_id,
+                self._receiver_entity_id,
+                available or "(none)",
+            )
+
+        # Track the receiver's availability and (re)subscribe when it is ready.
+        # The receiver entity (e.g. ESPHome) may load after us, so an eager
+        # one-shot subscribe is not reliable.
+        self.async_on_remove(
+            async_track_state_change_event(
+                self.hass,
+                [self._receiver_entity_id],
+                self._async_receiver_state_changed,
+            )
+        )
+        self.async_on_remove(self._async_unsubscribe_receiver)
+        self._async_update_receiver_subscription()
+
+    @callback
+    def _async_receiver_state_changed(self, _event: Event) -> None:
+        self._async_update_receiver_subscription()
+
+    @callback
+    def _async_update_receiver_subscription(self) -> None:
+        """(Re)subscribe to the receiver whenever it is available."""
+        state = self.hass.states.get(self._receiver_entity_id)
+        available = state is not None and state.state != STATE_UNAVAILABLE
+        if not available:
+            self._async_unsubscribe_receiver()
+            return
+        if self._remove_signal_subscription is not None:
+            return
         try:
-            unsubscribe = async_subscribe_receiver(
+            self._remove_signal_subscription = async_subscribe_receiver(
                 self.hass, self._receiver_entity_id, self._handle_ir_signal
             )
-        except Exception:  # noqa: BLE001 - surface any subscribe failure to the user
+        except Exception:  # noqa: BLE001 - surface any subscribe failure
             _LOGGER.exception(
                 "%s: failed to subscribe to IR receiver %r",
                 self.entity_id,
                 self._receiver_entity_id,
             )
             return
-        self.async_on_remove(unsubscribe)
-        _LOGGER.debug(
-            "%s: subscribed to IR receiver %r for state sync",
+        _LOGGER.info(
+            "%s: subscribed to IR receiver %r; listening for remote presses",
             self.entity_id,
             self._receiver_entity_id,
         )
+
+    @callback
+    def _async_unsubscribe_receiver(self) -> None:
+        if self._remove_signal_subscription is not None:
+            self._remove_signal_subscription()
+            self._remove_signal_subscription = None
 
     @callback
     def _handle_ir_signal(self, signal) -> None:
@@ -157,14 +213,14 @@ class CostwayClimate(RestoreEntity, ClimateEntity):
         state we just set, making this a no-op for them.
         """
         timings = getattr(signal, "timings", None)
-        _LOGGER.debug(
-            "%s: IR signal received from %r: modulation=%s, %d timings, first=%s",
+        _LOGGER.info(
+            "%s: IR signal received from %r: modulation=%s, %s timings",
             self.entity_id,
             self._receiver_entity_id,
             getattr(signal, "modulation", None),
-            len(timings) if timings is not None else -1,
-            timings[:8] if timings else timings,
+            len(timings) if timings is not None else "no",
         )
+        _LOGGER.debug("%s: raw timings=%s", self.entity_id, timings)
         if timings is None:
             return
         frame = decode_timings(timings)
