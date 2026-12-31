@@ -1,0 +1,11 @@
+name: Validate (weekly)
+
+# Kept apart from validate.yml: GitHub disables workflows that have a schedule
+# when a repo goes quiet, which would also stop the push and pull request checks.
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+
+jobs:
+  validate:
+    uses: ./.github/workflows/validate.yml
