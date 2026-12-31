@@ -1,10 +1,14 @@
+import importlib.util
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from homeassistant.components.climate import HVACMode
+from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
 from custom_components.costway_infrared.climate import CostwayClimate
+from custom_components.costway_infrared.const import MIN_TEMP_F
 from custom_components.costway_infrared.encoder import CostwayState
 
 
@@ -156,7 +160,7 @@ async def test_received_power_off_only_sets_off(hass):
 
     entity, _enc = _make_entity(hass)
     entity._attr_hvac_mode = HVACMode.HEAT
-    entity._attr_target_temperature = 68
+    entity._target_temp_f = 68
     entity._attr_fan_mode = "high"
     real = ComputedEncoder()
     off = CostwayState(power=False, target_temp_f=75)
@@ -171,7 +175,7 @@ async def test_received_power_off_only_sets_off(hass):
 async def test_unrelated_ir_signal_is_ignored(hass):
     entity, _enc = _make_entity(hass)
     entity._attr_hvac_mode = HVACMode.COOL
-    entity._attr_target_temperature = 71
+    entity._target_temp_f = 71
     # NEC 32-bit TV remote burst: decoder must reject it, state untouched.
     entity._handle_ir_signal(FakeSignal([9000, -4500] + [560, -560] * 32 + [560]))
     assert entity.hvac_mode == HVACMode.COOL
@@ -205,3 +209,40 @@ async def test_subscribes_only_when_receiver_available(hass):
         hass.states.async_set("infrared.rx", "unavailable")
         entity._async_update_receiver_subscription()
         assert unsub.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_native_and_legacy_temperature_members_agree(hass):
+    """HA 2026.12+ reads the native_ names, older releases the legacy ones."""
+    entity, _enc = _make_entity(hass)
+    with patch(
+        "custom_components.costway_infrared.climate.async_send_timings",
+        new=AsyncMock(),
+    ):
+        await entity.async_set_temperature(temperature=70)
+    assert entity.native_target_temperature == entity.target_temperature == 70
+    assert entity._attr_native_temperature_unit == UnitOfTemperature.FAHRENHEIT
+    assert entity.temperature_unit == UnitOfTemperature.FAHRENHEIT
+    # The state machine value goes through HA's own unit conversion.
+    hass.config.units = US_CUSTOMARY_SYSTEM
+    assert entity.state_attributes[ATTR_TEMPERATURE] == 70
+    assert entity.capability_attributes["min_temp"] == MIN_TEMP_F
+
+
+@pytest.mark.asyncio
+async def test_no_deprecated_climate_members(hass, caplog):
+    """Neither defining nor using the entity may trigger HA deprecations."""
+    from custom_components.costway_infrared import climate
+
+    # The class-level warning is logged when the class is created.
+    spec = importlib.util.spec_from_file_location(climate.__name__, climate.__file__)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    entity = module.CostwayClimate("e", "Costway", "infrared.studio", FakeEncoder())
+    entity.hass = hass
+    entity.async_write_ha_state = lambda: None
+    with patch.object(module, "async_send_timings", new=AsyncMock()):
+        await entity.async_set_temperature(temperature=70)
+    assert entity.state_attributes
+    assert "deprecated" not in caplog.text

@@ -73,6 +73,10 @@ class CostwayClimate(RestoreEntity, ClimateEntity):
 
     _attr_has_entity_name = True
     _attr_name = None
+    # HA 2026.12 renamed the temperature members to native_*; the old names stop
+    # working in 2027.11. Older releases only read the old names, so provide both
+    # (HA prefers the native one and does not warn when both are defined).
+    _attr_native_temperature_unit = UnitOfTemperature.FAHRENHEIT
     _attr_temperature_unit = UnitOfTemperature.FAHRENHEIT
     _attr_min_temp = MIN_TEMP_F
     _attr_max_temp = MAX_TEMP_F
@@ -105,10 +109,20 @@ class CostwayClimate(RestoreEntity, ClimateEntity):
         self._attr_unique_id = entry_id
         self._attr_device_info = {"identifiers": {(DOMAIN, entry_id)}, "name": name}
         self._attr_hvac_mode = HVACMode.OFF
-        self._attr_target_temperature = 72
+        self._target_temp_f = 72
         self._attr_fan_mode = FAN_AUTO
         self._attr_swing_mode = SWING_OFF
         self._attr_swing_horizontal_mode = SWING_OFF
+
+    @property
+    def native_target_temperature(self) -> int:
+        """Return the setpoint in Fahrenheit (HA 2026.12+)."""
+        return self._target_temp_f
+
+    @property
+    def target_temperature(self) -> int:
+        """Return the setpoint in Fahrenheit (HA before 2026.12)."""
+        return self._target_temp_f
 
     async def async_added_to_hass(self) -> None:
         """Restore previous optimistic state."""
@@ -119,7 +133,7 @@ class CostwayClimate(RestoreEntity, ClimateEntity):
                 self._attr_hvac_mode = HVACMode(last.state)
             temp = last.attributes.get(ATTR_TEMPERATURE)
             if temp is not None:
-                self._attr_target_temperature = int(temp)
+                self._target_temp_f = int(temp)
             fan = last.attributes.get(ATTR_FAN_MODE)
             if fan in self._attr_fan_modes:
                 self._attr_fan_mode = fan
@@ -252,7 +266,7 @@ class CostwayClimate(RestoreEntity, ClimateEntity):
             self._attr_hvac_mode = (
                 HVACMode.HEAT if state.mode == "heat" else HVACMode.COOL
             )
-            self._attr_target_temperature = max(
+            self._target_temp_f = max(
                 MIN_TEMP_F, min(MAX_TEMP_F, state.target_temp_f)
             )
             self._attr_fan_mode = state.fan
@@ -265,7 +279,7 @@ class CostwayClimate(RestoreEntity, ClimateEntity):
     def _current_state(self) -> CostwayState:
         return CostwayState(
             power=self._attr_hvac_mode != HVACMode.OFF,
-            target_temp_f=int(self._attr_target_temperature),
+            target_temp_f=self._target_temp_f,
             mode="heat" if self._attr_hvac_mode == HVACMode.HEAT else "cool",
             fan=self._attr_fan_mode,
             swing_vertical=self._attr_swing_mode == SWING_ON,
@@ -281,7 +295,7 @@ class CostwayClimate(RestoreEntity, ClimateEntity):
         temp = kwargs.get(ATTR_TEMPERATURE)
         if temp is None:
             return
-        self._attr_target_temperature = max(MIN_TEMP_F, min(MAX_TEMP_F, int(temp)))
+        self._target_temp_f = max(MIN_TEMP_F, min(MAX_TEMP_F, int(temp)))
         if self._attr_hvac_mode == HVACMode.OFF:
             self._attr_hvac_mode = HVACMode.COOL
         await self._transmit(self._current_state())
